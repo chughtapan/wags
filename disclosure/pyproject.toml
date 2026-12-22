@@ -1,0 +1,25 @@
+[project]
+name = "appworld-disclosure"
+version = "0.1.0"
+requires-python = ">=3.13.5,<3.14"
+dependencies = [
+    "fast-agent-mcp",
+    "mcp-skills-v2",
+    "appworld",
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+    "jinja2>=3.1.6",
+    "tiktoken==0.14.0",
+]
+
+[tool.uv.sources]
+fast-agent-mcp = { path = "../../fast-agent", editable = true }
+mcp-skills-v2 = { path = "../../progressive-disclosure-wg/sdk/python", editable = true }
+appworld = { git = "https://github.com/chughtapan/appworld.git", rev = "4f21cfd2cebca2c2d3483e668068af0fde4faab5" }
+
+[tool.uv]
+override-dependencies = ["cryptography>=46","mcp==2.4.0","pydantic==2.14.4","pyyaml==6.0.4","openai==3.67.0","tiktoken==0.14.0","fastapi==0.150.0","starlette==1.7.0","uvicorn>=0.34","httpx>=0.28.1","rich==15.0.0","typer==0.29.3"]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
