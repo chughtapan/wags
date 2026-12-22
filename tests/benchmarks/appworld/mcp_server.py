@@ -201,12 +201,11 @@ def attach_workflows(server: Server, tools: list[Tool], path: Path) -> None:
     if grouped & top or grouped | top != set(catalog):
         raise ValueError("Workflow plan must preserve the allowed catalog and keep top-level tools distinct")
     skills = []
-    scoped = {}
     for name, group in plan["groups"].items():
-        skills.append(Skill(name, group["description"], group["instructions"]))
-        scoped[f"skill://{name}/SKILL.md"] = [catalog[t] for t in group["tools"]]
+        members = [catalog[t] for t in group["tools"]]
+        skills.append(Skill(name, group["description"], group["instructions"], tools=members))
     if skills:
-        apply_extensions(server, [Skills(*skills, scoped_tools=scoped)])
+        apply_extensions(server, [Skills(*skills)])
 
 
 def attach_skills(server: Server, config: TaskConfig, tools: list[Tool]) -> None:
@@ -215,7 +214,6 @@ def attach_skills(server: Server, config: TaskConfig, tools: list[Tool]) -> None
     from mcp_skills_v2 import Skill, Skills
 
     skills = []
-    scoped = {}
     for app in config.allowed_apps:
         if app == "supervisor":
             continue
@@ -223,9 +221,8 @@ def attach_skills(server: Server, config: TaskConfig, tools: list[Tool]) -> None
         if members:
             slug = app.replace("_", "-")
             description = config.task.app_descriptions[app]
-            skills.append(Skill(slug, description, f"Use {app} APIs for this application."))
-            scoped[f"skill://{slug}/SKILL.md"] = members
-    apply_extensions(server, [Skills(*skills, scoped_tools=scoped)])
+            skills.append(Skill(slug, description, f"Use {app} APIs for this application.", tools=members))
+    apply_extensions(server, [Skills(*skills)])
 
 
 def attach_disclosure(server: Server, config: TaskConfig, tools: list[Tool]) -> None:
