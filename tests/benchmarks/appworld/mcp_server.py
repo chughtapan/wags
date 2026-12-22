@@ -189,6 +189,49 @@ def format_error_response(tool_name: str, error: Exception) -> CallToolResult:
     )
 
 
+def attach_workflows(server: Server, tools: list[Tool], path: Path) -> None:
+    """Bind a complete workflow plan to this task's allowed definitions."""
+    from mcp.server import apply_extensions
+    from mcp_skills_v2 import Skill, Skills
+
+    plan = json.loads(path.read_text())
+    catalog = {tool.name: tool for tool in tools}
+    top = set(plan["always"])
+    grouped = {name for group in plan["groups"].values() for name in group["tools"]}
+    if grouped & top or grouped | top != set(catalog):
+        raise ValueError("Workflow plan must preserve the allowed catalog and keep top-level tools distinct")
+    skills = []
+    for name, group in plan["groups"].items():
+        members = [catalog[t] for t in group["tools"]]
+        skills.append(Skill(name, group["description"], group["instructions"], tools=members))
+    if skills:
+        apply_extensions(server, [Skills(*skills)])
+
+
+def attach_skills(server: Server, config: TaskConfig, tools: list[Tool]) -> None:
+    """Expose each non-supervisor app as a skill while retaining the ordinary dispatcher."""
+    from mcp.server import apply_extensions
+    from mcp_skills_v2 import Skill, Skills
+
+    skills = []
+    for app in config.allowed_apps:
+        if app == "supervisor":
+            continue
+        members = [tool for tool in tools if tool.name.startswith(f"{app}__")]
+        if members:
+            slug = app.replace("_", "-")
+            description = config.task.app_descriptions[app]
+            skills.append(Skill(slug, description, f"Use {app} APIs for this application.", tools=members))
+    apply_extensions(server, [Skills(*skills)])
+
+
+def attach_disclosure(server: Server, config: TaskConfig, tools: list[Tool]) -> None:
+    if os.environ.get("APPWORLD_DISCLOSURE") == "skills":
+        attach_skills(server, config, tools)
+    elif os.environ.get("APPWORLD_DISCLOSURE") == "workflow":
+        attach_workflows(server, tools, Path(os.environ["WORKFLOW_PLAN"]))
+
+
 async def serve_task_mcp(task_id: str, experiment_name: str = "wags-benchmark") -> None:
     """Serve MCP for a specific AppWorld task with task-specific database state."""
     # Load configuration
@@ -209,6 +252,8 @@ async def serve_task_mcp(task_id: str, experiment_name: str = "wags-benchmark") 
         for api_doc in api_docs
     ]
 
+    allowed_names = {tool.name for tool in tools}
+
     async def list_tools(ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None) -> ListToolsResult:
         """List available tools with AppWorld's MCP schemas."""
         return ListToolsResult(tools=tools)
@@ -216,10 +261,17 @@ async def serve_task_mcp(task_id: str, experiment_name: str = "wags-benchmark") 
     async def call_tool(ctx: ServerRequestContext[Any], params: CallToolRequestParams) -> CallToolResult:
         """Call AppWorld API and save databases on task completion."""
         name = params.name
+        if name not in allowed_names:
+            return format_error_response(name, ValueError("Unknown API"))
         arguments = params.arguments or {}
         app_name = api_name = name
         if name.count("__") >= 1:
             app_name, api_name = name.split("__", 1)
+
+        def record(error: bool) -> None:
+            if trace_path := os.environ.get("APPWORLD_TRACE"):
+                with Path(trace_path).open("a", encoding="utf-8") as trace:
+                    trace.write(json.dumps({"api": name, "error": error}) + "\n")
 
         try:
             # Call API using AppWorld's convention
@@ -230,13 +282,18 @@ async def serve_task_mcp(task_id: str, experiment_name: str = "wags-benchmark") 
                 Path(db_paths.output_db_path).mkdir(parents=True, exist_ok=True)
                 collections.model_collection.save(db_home_path=db_paths.output_db_path, save_model_hashes=True)
 
-            return format_tool_response(response)
+            result = format_tool_response(response)
+            record("error" in response)
+            return result
         except Exception as e:
+            record(True)
             return format_error_response(name, e)
 
     # Create MCP server
     server_name = "AppWorld" if len(config.allowed_apps) > 1 else f"AppWorld: {config.allowed_apps[0].title()}"
     server = Server(server_name, version="1.0.0", on_list_tools=list_tools, on_call_tool=call_tool)
+
+    attach_disclosure(server, config, tools)
 
     # Run MCP server in stdio mode
     async with stdio_server() as (read_stream, write_stream):

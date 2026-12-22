@@ -1,0 +1,10 @@
+*
+!.gitignore
+!README.md
+!pyproject.toml
+!uv.lock
+!run.py
+!modes.py
+!score.py
+!smoke.py
+!test_modes.py
